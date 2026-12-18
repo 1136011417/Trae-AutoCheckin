@@ -12,9 +12,10 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   • 链式续期   refreshToken 会轮换，脚本自动回写最新值，长期不失效
   • 多账号     TRAE_ACCOUNTS(JSON) / TRAE_REFRESH_TOKEN[_N] / 桌面端凭据 三种配法均可
   • 自动解密   直接读 Trae 客户端 storage.json，免抓包免手抄 token
-  • 设备分离   登录 / 续期继续使用客户端真实设备证明；签到每轮生成新的 16 位数字设备号
-  • 一轮全签   默认每轮把所有未签账号全签掉，签到、领取、回查复用本轮临时设备号
-  • 抗 9074    签到请求体为 `{}`，每轮新设备号避免长期复用同一设备指纹
+  • 设备分离   登录 / 续期使用客户端真实设备证明；签到优先复用真实设备号，
+               实测临时随机号会被服务端拒成 9074，仅在缺真实号时兜底生成
+  • 一轮全签   默认每轮把所有未签账号全签掉，签到、领取、回查复用同一设备号
+  • 抗 9074    签到请求体为 `{}`，缺真实设备号时才兜底生成稳定设备号避免指纹跳动
   • 失败让路   本轮没签成的交给下一轮 cron 补签，不硬轰、不拖其它账号下水
   • 积分余额   签到后用 entitlement 接口查真实余额，推送里直接给数字
   • 多路推送   企业微信群机器人 / PushPlus / Telegram，多账号结果一目了然
@@ -96,7 +97,7 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
 ────────────────────────────────────────────────────────────
 """
 
-import base64, glob, hashlib, json, os, platform, random, re, secrets, sys, time, urllib.request, urllib.error
+import base64, glob, hashlib, json, os, platform, random, re, sys, time, urllib.request, urllib.error
 
 
 # ══════════════════ TRAE_CONFIG 统一适配层 ══════════════════
@@ -934,11 +935,6 @@ def stable_device_id(seed):
     return str(int.from_bytes(h[:8], 'big') % (10 ** 16 - 10 ** 15) + 10 ** 15)
 
 
-def fresh_checkin_device_id():
-    """每轮签到生成一个全新的 16 位数字设备号；登录、续期仍使用真实设备证明。"""
-    return str(10 ** 15 + secrets.randbelow(9 * 10 ** 15))
-
-
 def load_device_ids():
     try:
         with open(DEVICE_ID_FILE, 'r', encoding='utf-8') as fh:
@@ -1386,7 +1382,9 @@ def checkin_account(acc, cache):
             return result
 
     acc['deviceId'] = device_id_for(acc, acc.get('deviceId', ''))
-    checkin_device_id = fresh_checkin_device_id()
+    # 签到设备号复用客户端真实设备号：实测临时随机号会被服务端拒成 9074，
+    # 只有注册过的真实号才能过设备检查；缺真实号时由 device_id_for 兜底生成。
+    checkin_device_id = acc['deviceId']
     print('📱 [签到设备号] %s: %s' % (name, checkin_device_id))
     log_head('📡 %s 签到状态查询' % name)
 
